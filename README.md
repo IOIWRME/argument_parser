@@ -146,3 +146,7 @@ make check                 # the header compiles on its own
 ```
 
 `parse_test` prints `all ok` on success and exits non-zero otherwise.
+
+## License
+
+Released under the [MIT License](LICENSE).
