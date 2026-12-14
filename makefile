@@ -87,12 +87,10 @@ install:
 	install -d $(DESTDIR)$(INCLUDEDIR)/$(INCSUBDIR)
 	tar -cf - -C $(incdir) $(hdr) | tar -xf - -C $(DESTDIR)$(INCLUDEDIR)/$(INCSUBDIR)
 
+# This uses $(if) and not ifneq, which make would check before it has read the rest of this
+# file. If INCSUBDIR was set to nothing further down, then that removed all of INCLUDEDIR.
 uninstall:
-ifneq ($(strip $(INCSUBDIR)),)
-	rm -rf $(DESTDIR)$(INCLUDEDIR)/$(INCSUBDIR)
-else
-	cd $(DESTDIR)$(INCLUDEDIR) && rm -f $(hdr)
-endif
+	$(if $(strip $(INCSUBDIR)),rm -rf $(DESTDIR)$(INCLUDEDIR)/$(INCSUBDIR),cd $(DESTDIR)$(INCLUDEDIR) && rm -f $(hdr))
 
 # Each header must compile when included by itself.
 check:
