@@ -150,3 +150,9 @@ make check                 # the header compiles on its own
 ## License
 
 Released under the [MIT License](LICENSE).
+
+## Documentation
+
+- [docs/GUIDE.md](docs/GUIDE.md): every file in the project, and what it is for.
+- [docs/ROADMAP.md](docs/ROADMAP.md): where the project is, where it is going, and open questions.
+- [docs/spec.md](docs/spec.md): the full specification: the command line, how options are described, errors and usage text.
