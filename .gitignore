@@ -1,1 +1,11 @@
 test_bin/
+# Build output and worktrees, whatever made them
+/obj/
+/argument_parser
+/*-debug
+*.o
+a.out
+*.a
+*.so
+*.so.*
+.claude/
