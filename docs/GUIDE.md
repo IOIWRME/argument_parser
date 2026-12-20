@@ -13,4 +13,5 @@ project is going, in the [ROADMAP](ROADMAP.md).
 | [`README.md`](../README.md) | Overview, install instructions and a quick reference |
 | `docs/GUIDE.md`, `docs/ROADMAP.md` | This list, and the roadmap |
 | [`makefile`](../makefile) | From the `cpp_head` template: `install`/`uninstall`, `test`, `check` |
+| [`.gitignore`](../.gitignore) | Build output kept out of git |
 | [`LICENSE`](../LICENSE) | MIT |
