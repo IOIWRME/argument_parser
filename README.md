@@ -71,6 +71,36 @@ An option is a description that is never constructed, so everything in it is sta
 
 A nested struct named `positional` receives each positional word.
 
+### Verbs
+
+`prog remote add --url=X origin`: a nested struct named `verbs` holds a
+container struct for each verb, read as the outer one is, so verbs nest. The
+options before the verb are the outer struct's, those after it the verb's;
+`Parsed::verbs` says which were chosen (`{"remote", "add"}`). A verb's name is
+its struct's (`push_all` is `push-all`) or its `name`; it may have a
+`description` and a `read` that takes no value, called when it is chosen.
+
+```cpp
+struct Arguments {
+	struct verbose { static void read (State& s) { s.verbose = true; } };
+	struct verbs {
+		struct remote {
+			static constexpr std::string_view description = "manage the remotes";
+			struct verbs {
+				struct add {
+					struct url { static void read (std::string_view address, State& s) { s.url = address; } };
+					struct positional { static void read (std::string_view name, State& s) { s.name = name; } };
+				};
+			};
+		};
+	};
+};
+```
+
+`usage<Arguments>()` lists the verbs after the options; a verb's own `--help`
+prints `usage<Arguments::verbs::remote::verbs::add>()`. See
+[the spec](docs/spec.md#7-verbs).
+
 ### What `read` takes
 
 `parse_arguments<Arguments>(argc, argv, extras...)` passes `extras...` (usually a `State&`) to each `read` that takes them. A `read` may also take none, if it only changes global state.
@@ -135,6 +165,7 @@ A struct that doesn't describe options this way is reported with a `static_asser
 ```
 static assertion failed: argument_parser: --x: read must be static (an option is never made)
 static assertion failed: argument_parser: two options are named '--x'
+static assertion failed: argument_parser: Arguments: verbs and a positional, where a word would be either
 ```
 
 ## Building the tests

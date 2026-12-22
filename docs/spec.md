@@ -139,6 +139,7 @@ at the first error, or where a read returns `argument_parser::stop` -- a
 struct Parsed {
 	bool stopped = false;
 	int index = 0;         // which argv stopped it
+	std::vector<std::string_view> verbs;   // the verbs chosen, outermost first (section 7)
 };
 ```
 
@@ -156,7 +157,12 @@ struct Argument_Error {
   an unvalued read;
 - a value that isn't a number, for an arithmetic V;
 - a read that refuses: `--name: 'text' refused`, or `--name: ` and its message;
-- a positional word with no `positional` struct.
+- a positional word with no `positional` struct;
+- a word that isn't one of the verbs, where there are verbs
+  (`unknown verb 'pull' (remote, push-all or fetch)`).
+
+An error in a verb's options begins with the verbs: `remote add: --url needs
+a value (--url=ADDRESS)`.
 
 ## 6. usage
 
@@ -172,10 +178,45 @@ they are declared, then the positional argument's, aligned:
 ```
 
 The value's name is read's parameter's name in capitals (`path` is `PATH`),
-VALUE if it has none; `--pave[=VARS]` for an optional value.
+VALUE if it has none; `--pave[=VARS]` for an optional value. Where there
+are verbs, an empty line and then a line for each, with its description:
+
+```
+  --verbose
+
+  remote       manage the remotes
+  push-all     send every branch
+```
+
+A verb's container has a usage of its own: `usage<Arguments::verbs::remote>()`.
 
 A help option is one the arguments struct declares, as above: usage() can
 be called from a read, since a member function's body sees the enclosing
 struct complete. What it prints around usage() -- a usage line, a
 paragraph -- is its own. (Its description is `description`, not `help`:
 a struct named `help` can't have a member named `help`.)
+
+## 7. Verbs
+
+`prog remote add --url=X origin`. A container struct (the arguments struct,
+or a verb's) may have a nested struct named `verbs`; each of its nested
+classes is a verb, a container read as the arguments struct is: its options,
+its `positional`, its own `verbs`.
+
+| In the verb's struct | Means | Default |
+|---|---|---|
+| `static constexpr std::string_view name` | its word | the struct's name, `_` written `-` |
+| `static constexpr std::string_view description` | its line in usage() | empty |
+| `static ... read (...)` | called when it is chosen: as an option's that takes no value (section 3), so it may refuse or stop | none |
+| nested classes | its options, `positional` and `verbs` | none |
+
+- In a container with verbs, the first word that isn't an option (as
+  section 2 says, `--` included) is the verb; any other is an error. The
+  options before it are the container's, those after it the verb's, and the
+  rest of the words are the verb's to read.
+- `Parsed::verbs` is the verbs chosen, outermost first; empty when none was
+  given, which is no error: the program says what it needs.
+- A container can't have both `verbs` and `positional` (a word would be
+  either), nor an empty `verbs`; two verbs of one name, a verb's read that
+  takes a value, and a name starting with `-` or holding `=` are compile
+  errors too. Each verb is checked as the arguments struct is.

@@ -12,9 +12,14 @@ The rules are in the [specification](spec.md).
 
 Besides what its users ask for:
 
-- **Verbs** (`prog verb --option`): a nested `verbs` struct whose members are
-  container structs, each read as the outer one is (answered 2026-12-21).
 - **A port to [cpp_fork](../../cpp_fork/README.md)** (noted 2026-12-21).
+
+## Done
+
+- **2026-12-21: verbs** (`prog remote add --url=X origin`): a nested `verbs`
+  struct of container structs, each read as the outer one is, so they nest;
+  `Parsed::verbs` says which were chosen, and `usage()` lists them
+  ([spec](spec.md#7-verbs)).
 
 ## Open questions
 

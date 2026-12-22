@@ -1,6 +1,6 @@
 // parse_arguments and usage (docs/spec.md), every case: names, letters,
 // values, optional values, numbers, refusals, stopping (--help), positionals,
-// --, no extras.
+// --, no extras; verbs, nested, and what can't be one.
 //
 //   make test && test_bin/parse_test-debug
 #include <expected>
@@ -94,6 +94,60 @@ struct Bare {
 	struct quiet { quiet () = delete; static void read () { global_count = -1; } };   // never made
 };
 
+// Verbs, as git's: options before the verb are its own, then the verb's.
+struct Vcs_State {
+	bool verbose = false, force = false, removing = false;
+	std::string address, name, usage;
+};
+struct Vcs {
+	struct verbose { static void read (Vcs_State& s) { s.verbose = true; } };
+	struct verbs {
+		struct remote {
+			static constexpr std::string_view description = "manage the remotes";
+			struct verbs {
+				struct add {
+					static constexpr std::string_view description = "add one";
+					struct url { static void read (std::string_view address, Vcs_State& s) { s.address = address; } };
+					struct help {
+						static constexpr char letter = 'h';
+						static argument_parser::Stop read (Vcs_State& s) { s.usage = argument_parser::usage<add>(); return argument_parser::stop; }
+					};
+					struct positional {
+						static constexpr std::string_view description = "its name";
+						static void read (std::string_view name, Vcs_State& s) { s.name = name; }
+					};
+				};
+				struct remove {
+					static void read (Vcs_State& s) { s.removing = true; }   // read as it is chosen
+					struct positional { static void read (std::string_view name, Vcs_State& s) { s.name = name; } };
+				};
+			};
+		};
+		struct push_all {
+			static constexpr std::string_view description = "send every branch";
+			struct force { static constexpr char letter = 'f'; static void read (Vcs_State& s) { s.force = true; } };
+		};
+		struct sync {
+			static constexpr std::string_view name = "fetch";
+			static bool read (Vcs_State& s) { return !s.verbose; }   // refuses after --verbose
+		};
+	};
+};
+// What can't be: a word that would be a verb or a positional; two verbs of one name.
+struct Both {
+	struct positional { static void read (std::string_view) {} };
+	struct verbs { struct go {}; };
+};
+struct Twice {
+	struct verbs {
+		struct a_b {};
+		struct other { static constexpr std::string_view name = "a-b"; };
+	};
+};
+struct Valued_Verb {
+	struct verbs { struct go { static void read (int) {} }; };
+};
+
 int failures = 0;
 void check (bool ok, std::string const& what) { if(!ok) { ++failures; std::println("FAIL {}", what); } }
 
@@ -178,6 +232,55 @@ main ()
 		std::vector<char const*> p{"prog", "file"};
 		auto e = argument_parser::parse_arguments<Bare>(int(p.size()), p.data());
 		check(!e && e.error().message == "unexpected argument 'file'", "a positional without a positional struct");
+	}
+
+	{
+		auto vcs = [](Vcs_State& s, std::vector<char const*> w) {
+			w.insert(w.begin(), "vcs");
+			return argument_parser::parse_arguments<Vcs>(int(w.size()), w.data(), s);
+		};
+		using V = std::vector<std::string_view>;
+		Vcs_State s;
+		auto r = vcs(s, {"--verbose", "remote", "add", "--url=git://x", "origin"});
+		check(r && r->verbs == V{"remote", "add"} && s.verbose && s.address == "git://x" && s.name == "origin",
+				"verbs: the outer option, then the verb's verb, its option and positional");
+		Vcs_State t;
+		r = vcs(t, {"push-all", "-f"});
+		check(r && r->verbs == V{"push-all"} && t.force, "a verb's name from its struct's, _ as -; its option by letter");
+		Vcs_State u0;
+		r = vcs(u0, {});
+		check(r && r->verbs.empty(), "no verb given: none, and no error (the program says what it needs)");
+		Vcs_State w;
+		r = vcs(w, {"remote", "remove", "old"});
+		check(r && w.removing && w.name == "old", "a verb's read, as it is chosen");
+		Vcs_State f;
+		check(vcs(f, {"fetch"}) && !vcs(f, {"--verbose", "fetch"}), "a verb's name of its own; its read can refuse");
+		Vcs_State h;
+		r = vcs(h, {"remote", "add", "-h", "--bogus"});
+		check(r && r->stopped && r->index == 3 && r->verbs == V{"remote", "add"} && h.usage == argument_parser::usage<Vcs::verbs::remote::verbs::add>(),
+				"a verb's --help: stopped, its verbs, its own usage()");
+		auto err = [&](std::vector<char const*> words, std::string const& expected) {
+			Vcs_State x;
+			auto e = vcs(x, words);
+			std::string got = e ? std::string("(no error)") : e.error().message;
+			check(got == expected, std::format("error '{}', expected '{}'", got, expected));
+		};
+		err({"pull"}, "unknown verb 'pull' (remote, push-all or fetch)");
+		err({"remote", "--verbose"}, "remote: unknown option '--verbose'");
+		err({"remote", "add", "--url"}, "remote add: --url needs a value (--url=ADDRESS)");
+		err({"push-all", "x"}, "push-all: unexpected argument 'x'");
+		err({"remote"}, "(no error)");
+		err({"--verbose", "fetch"}, "fetch refused");
+
+		std::string vu = argument_parser::usage<Vcs>();
+		check(vu == "  --verbose\n\n  remote       manage the remotes\n  push-all     send every branch\n  fetch\n", "usage, then the verbs:\n" + vu);
+		std::string au = argument_parser::usage<Vcs::verbs::remote::verbs::add>();
+		check(au == "  --url=ADDRESS\n  -h, --help\n  NAME             its name\n", "a verb's usage:\n" + au);
+
+		using argument_parser::detail::check_message;
+		check(check_message<Both, 0>.contains("verbs and a positional"), std::string("verbs and a positional refused: ") + std::string(check_message<Both, 0>));
+		check(check_message<Twice, 0>.contains("two verbs are named 'a-b'"), std::string("two verbs of one name refused: ") + std::string(check_message<Twice, 0>));
+		check(check_message<Valued_Verb, 0>.contains("can take none"), std::string("a verb's read with a value refused: ") + std::string(check_message<Valued_Verb, 0>));
 	}
 
 	std::string u = argument_parser::usage<Arguments>();

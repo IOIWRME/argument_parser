@@ -38,10 +38,12 @@ struct Argument_Error {
 // What a read returns to end the parse there, without an error (a --help).
 struct Stop {};
 inline constexpr Stop stop;
-// A parse that had no error: whether a read stopped it, and at which argv.
+// A parse that had no error: whether a read stopped it, and at which argv;
+// and the verbs chosen, outermost first (`prog remote add`: remote, add).
 struct Parsed {
 	bool stopped = false;
 	int index = 0;
+	std::vector<std::string_view> verbs;
 };
 
 namespace detail {
@@ -72,7 +74,7 @@ validation_message (F&& f)
 
 // ---- what an option's struct says ----
 
-// The nested classes of `args`: its options, and `positional`.
+// The nested classes of `args`: its options, `positional`, and `verbs`.
 consteval std::vector<info>
 classes_of (info args)
 {
@@ -86,8 +88,32 @@ options_of (info args)
 {
 	std::vector<info> v;
 	for(info m : classes_of(args))
-		if(identifier_of(m) != "positional") v.push_back(m);
+		if(identifier_of(m) != "positional" && identifier_of(m) != "verbs") v.push_back(m);
 	return v;
+}
+// The verbs: the classes of a nested struct named `verbs`, each a container
+// read as `args` is. None if it has no `verbs`.
+consteval std::vector<info>
+verbs_of (info args)
+{
+	for(info m : classes_of(args))
+		if(identifier_of(m) == "verbs") return classes_of(m);
+	return {};
+}
+consteval bool
+has_verbs (info args)
+{
+	for(info m : classes_of(args))
+		if(identifier_of(m) == "verbs") return true;
+	return false;
+}
+// Whether t has a member function named read.
+consteval bool
+has_read (info t)
+{
+	for(info m : members_of(t, access_context::unchecked()))
+		if(is_function(m) && has_identifier(m) && identifier_of(m) == "read") return true;
+	return false;
 }
 consteval info
 positional_of (info args)
@@ -103,6 +129,20 @@ name_of ()
 {
 	if constexpr(requires { T::flag; }) {
 		return std::define_static_string(std::string_view(T::flag));
+	} else {
+		std::string s(identifier_of(^^T));
+		for(char& c : s)
+			if(c == '_') c = '-';
+		return std::define_static_string(s);
+	}
+}
+// A verb's word: `name`, else the struct's name, `_` written `-`.
+template<typename T>
+consteval std::string_view
+verb_name_of ()
+{
+	if constexpr(requires { T::name; }) {
+		return std::define_static_string(std::string_view(T::name));
 	} else {
 		std::string s(identifier_of(^^T));
 		for(char& c : s)
@@ -248,6 +288,28 @@ validate ()
 		if(s.flag) fail("positional: a read that takes no value is never called");
 		counts("positional", s);
 	}
+	// Its verbs: each named once, each read (if it has a read) as an option
+	// without a value, and each a container checked as this one is.
+	if constexpr(has_verbs(^^A)) {
+		if(positional_of(^^A) != info{}) fail(display_string_of(^^A), ": verbs and a positional, where a word would be either");
+		if(verbs_of(^^A).empty()) fail(display_string_of(^^A), ": verbs has none");
+		std::vector<std::string_view> verbs;
+		template for(constexpr info v : std::define_static_array(verbs_of(^^A))) {
+			using V = typename [: v :];
+			std::string_view n = verb_name_of<V>();
+			if(n.empty() || n.starts_with('-') || n.contains('='))
+				fail(display_string_of(v), ": the name '", n, "' isn't one a verb can have");
+			for(auto k : verbs)
+				if(k == n) fail("two verbs are named '", n, "'");
+			verbs.push_back(n);
+			if constexpr(has_read(v)) {
+				Shape s = shape_of(v, n);
+				if(s.valued) fail("the verb ", n, ": its read takes a value; it can take none");
+				counts(n, s);
+			}
+			validate<V, N>();
+		}
+	}
 }
 template<typename A, std::size_t N>
 constexpr std::string_view check_message = validation_message([] { validate<A, N>(); });
@@ -341,58 +403,95 @@ read_one (std::string_view shown, bool positional, bool has_value, std::string_v
 
 } // namespace detail
 
+namespace detail {
+
+// argv[i ..) read for the container A: its options, its positional, or its
+// verbs, the first word that isn't an option choosing one, whose container
+// reads the rest. `where` is the verbs so far ("remote add"), before errors.
+template<typename A, typename... E>
+std::expected<Parsed, Argument_Error>
+parse_from (int i, int argc, char const* const* argv, Parsed done, std::string const& where, E&... extras)
+{
+	bool options_over = false;
+	for(; i < argc; ++i) {
+		std::string_view w = argv[i];
+		auto error = [&](std::string m) { return std::unexpected(Argument_Error{where.empty() ? std::move(m) : where + ": " + m, i}); };
+		auto stopped = [&] { done.stopped = true; done.index = i; return done; };
+		if(!options_over && w == "--") {
+			options_over = true;
+			continue;
+		}
+		if(options_over || w == "-" || !w.starts_with('-')) {
+			if constexpr(has_verbs(^^A)) {
+				// The verb: its read, then the rest is its own.
+				std::optional<std::expected<Parsed, Argument_Error>> rest;
+				template for(constexpr info v : std::define_static_array(verbs_of(^^A))) {
+					using V = typename [: v :];
+					if(!rest && w == verb_name_of<V>()) {
+						done.verbs.push_back(verb_name_of<V>());
+						std::string inside = where.empty() ? std::string(w) : where + " " + std::string(w);
+						Said said;
+						if constexpr(has_read(v)) said = read_one<V>(inside, false, false, "", extras...);
+						if(said.what == Said::refused) rest = error(std::move(said.why));
+						else if(said.what == Said::stopped) rest = stopped();
+						else rest = parse_from<V>(i + 1, argc, argv, std::move(done), inside, extras...);
+					}
+				}
+				if(rest) return std::move(*rest);
+				std::string known;
+				std::size_t k = 0, all = verbs_of(^^A).size();
+				template for(constexpr info v : std::define_static_array(verbs_of(^^A))) {
+					known += (k == 0 ? "" : k + 1 == all ? " or " : ", ") + std::string(verb_name_of<typename [: v :]>());
+					++k;
+				}
+				return error("unknown verb " + quoted(w) + " (" + known + ")");
+			} else if constexpr(constexpr auto p = positional_of(^^A); p != info{}) {
+				auto said = read_one<typename [: p :]>("", true, true, w, extras...);
+				if(said.what == Said::refused) return error(std::move(said.why));
+				if(said.what == Said::stopped) return stopped();
+			} else {
+				return error("unexpected argument " + quoted(w));
+			}
+			continue;
+		}
+		// --name[=text], -l[=text]
+		bool long_form = w.starts_with("--");
+		std::string_view body = w.substr(long_form ? 2 : 1);
+		auto eq = body.find('=');
+		std::string_view name = body.substr(0, eq);
+		bool has_value = eq != std::string_view::npos;
+		[[maybe_unused]] std::string_view text = has_value ? body.substr(eq + 1) : std::string_view();   // none: a verb with no options
+		std::string_view shown = w.substr(0, (long_form ? 2 : 1) + name.size());
+		if(!long_form && name.size() != 1) return error(quoted(shown) + ": one letter goes after '-' (--name for a name)");
+		bool found = false;
+		Said said;
+		template for(constexpr info o : std::define_static_array(options_of(^^A))) {
+			using T = typename [: o :];
+			if(!found && (long_form ? name == name_of<T>() : name[0] == letter_of<T>())) {
+				found = true;
+				said = read_one<T>(shown, false, has_value, text, extras...);
+			}
+		}
+		if(!found) return error("unknown option " + quoted(shown));
+		if(said.what == Said::refused) return error(std::move(said.why));
+		if(said.what == Said::stopped) return stopped();
+	}
+	return done;
+}
+
+} // namespace detail
+
 // Reads argv[1 .. argc) in order (docs/spec.md 2), calling each option's
 // read as it is met; `extras` go to each read that takes them. Stops at the
-// first error, or where a read returns argument_parser::stop.
+// first error, or where a read returns argument_parser::stop. A word that
+// isn't an option, where there are verbs, is the verb (docs/spec.md 7).
 template<typename A, typename... E>
 std::expected<Parsed, Argument_Error>
 parse_arguments (int argc, char const* const* argv, E&... extras)
 {
 	static_assert(detail::check_message<A, sizeof...(E)>.empty(), detail::check_message<A, sizeof...(E)>);
-	if constexpr(detail::check_message<A, sizeof...(E)>.empty()) {
-		bool options_over = false;
-		for(int i = 1; i < argc; ++i) {
-			std::string_view w = argv[i];
-			auto error = [&](std::string m) { return std::unexpected(Argument_Error{std::move(m), i}); };
-			auto stopped = Parsed{true, i};
-			if(!options_over && w == "--") {
-				options_over = true;
-				continue;
-			}
-			if(options_over || w == "-" || !w.starts_with('-')) {
-				if constexpr(constexpr auto p = detail::positional_of(^^A); p != std::meta::info{}) {
-					auto said = detail::read_one<typename [: p :]>("", true, true, w, extras...);
-					if(said.what == detail::Said::refused) return error(std::move(said.why));
-					if(said.what == detail::Said::stopped) return stopped;
-				} else {
-					return error("unexpected argument " + detail::quoted(w));
-				}
-				continue;
-			}
-			// --name[=text], -l[=text]
-			bool long_form = w.starts_with("--");
-			std::string_view body = w.substr(long_form ? 2 : 1);
-			auto eq = body.find('=');
-			std::string_view name = body.substr(0, eq);
-			bool has_value = eq != std::string_view::npos;
-			std::string_view text = has_value ? body.substr(eq + 1) : std::string_view();
-			std::string_view shown = w.substr(0, (long_form ? 2 : 1) + name.size());
-			if(!long_form && name.size() != 1) return error(detail::quoted(shown) + ": one letter goes after '-' (--name for a name)");
-			bool found = false;
-			detail::Said said;
-			template for(constexpr std::meta::info o : std::define_static_array(detail::options_of(^^A))) {
-				using T = typename [: o :];
-				if(!found && (long_form ? name == detail::name_of<T>() : name[0] == detail::letter_of<T>())) {
-					found = true;
-					said = detail::read_one<T>(shown, false, has_value, text, extras...);
-				}
-			}
-			if(!found) return error("unknown option " + detail::quoted(shown));
-			if(said.what == detail::Said::refused) return error(std::move(said.why));
-			if(said.what == detail::Said::stopped) return stopped;
-		}
-	}
-	return Parsed{};
+	if constexpr(detail::check_message<A, sizeof...(E)>.empty()) return detail::parse_from<A>(1, argc, argv, Parsed{}, "", extras...);
+	else return Parsed{};
 }
 template<typename A, typename... E>
 std::expected<Parsed, Argument_Error>
@@ -402,7 +501,8 @@ parse_arguments (int argc, char** argv, E&... extras)
 }
 
 // The options, one line each, in the order they are declared, then the
-// positional argument (docs/spec.md 6).
+// positional argument, then the verbs (docs/spec.md 6). Of a verb's
+// container too: usage<Arguments::verbs::remote>().
 template<typename A>
 std::string
 usage ()
@@ -425,6 +525,14 @@ usage ()
 			static constexpr detail::Shape s = detail::shape_of(p, "");
 			static constexpr std::string_view value_name = s.value_name;
 			lines.push_back({"  " + std::string(value_name), detail::description_of<typename [: p :]>()});
+		}
+		// Then, after an empty line, the verbs: each a word, and its description.
+		if constexpr(detail::has_verbs(^^A)) {
+			lines.push_back({"", {}});
+			template for(constexpr std::meta::info v : std::define_static_array(detail::verbs_of(^^A))) {
+				using V = typename [: v :];
+				lines.push_back({"  " + std::string(detail::verb_name_of<V>()), detail::description_of<V>()});
+			}
 		}
 	}
 	std::size_t width = 0;
