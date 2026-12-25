@@ -106,7 +106,8 @@ What read's parameters say, with `E...` = the extras' types:
 `V`, the value, is `std::string_view` (the text, viewing argv), `std::string`,
 or an arithmetic type other than `bool` and the character types: the text
 is converted with `std::from_chars`, and text that isn't all one number is
-an error (`--timeout: 'abc' is not a number`).
+an error (`--timeout: 'abc' is not a number`; `nan` and `inf` aren't either),
+as is one V can't hold (`--timeout: '99999999999' is out of range`).
 
 What read returns says whether it can refuse:
 
@@ -155,14 +156,15 @@ struct Argument_Error {
 - an unknown option, `--name` or `-l`;
 - a value given to an option without a valued read, or none to one without
   an unvalued read;
-- a value that isn't a number, for an arithmetic V;
+- a value that isn't a number, or one out of its range, for an arithmetic V;
 - a read that refuses: `--name: 'text' refused`, or `--name: ` and its message;
 - a positional word with no `positional` struct;
 - a word that isn't one of the verbs, where there are verbs
   (`unknown verb 'pull' (remote, push-all or fetch)`).
 
 An error in a verb's options begins with the verbs: `remote add: --url needs
-a value (--url=ADDRESS)`.
+a value (--url=ADDRESS)`. A verb whose own read refuses is named as chosen:
+`remote add refused`.
 
 ## 6. usage
 

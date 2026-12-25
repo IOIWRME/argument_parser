@@ -121,6 +121,7 @@ struct Vcs {
 					static void read (Vcs_State& s) { s.removing = true; }   // read as it is chosen
 					struct positional { static void read (std::string_view name, Vcs_State& s) { s.name = name; } };
 				};
+				struct prune { static bool read () { return false; } };   // always refuses
 			};
 		};
 		struct push_all {
@@ -216,6 +217,10 @@ main ()
 	error_is({"--timeout=-1"}, "--timeout: '-1' refused");
 	error_is({"--depth=99"}, "--depth: 99 is more than 20 levels");
 	error_is({"-d=-1"}, "-d: '-1' is not a number");
+	error_is({"-d=99999999999"}, "-d: '99999999999' is out of range");
+	error_is({"--timeout=1e999"}, "--timeout: '1e999' is out of range");
+	error_is({"--timeout=nan"}, "--timeout: 'nan' is not a number");
+	error_is({"--timeout=inf"}, "--timeout: 'inf' is not a number");
 	error_is({"-o", "-o"}, "-o refused");
 	{
 		State s;
@@ -271,6 +276,7 @@ main ()
 		err({"push-all", "x"}, "push-all: unexpected argument 'x'");
 		err({"remote"}, "(no error)");
 		err({"--verbose", "fetch"}, "fetch refused");
+		err({"remote", "prune"}, "remote prune refused");
 
 		std::string vu = argument_parser::usage<Vcs>();
 		check(vu == "  --verbose\n\n  remote       manage the remotes\n  push-all     send every branch\n  fetch\n", "usage, then the verbs:\n" + vu);

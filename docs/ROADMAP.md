@@ -16,6 +16,9 @@ Besides what its users ask for:
 
 ## Done
 
+- **2026-12-25: fixes from a review**: a number too large says it is out of
+  range, not that it isn't a number; `nan` and `inf` are refused; a nested
+  verb's refusal no longer names its verbs twice.
 - **2026-12-21: verbs** (`prog remote add --url=X origin`): a nested `verbs`
   struct of container structs, each read as the outer one is, so they nest;
   `Parsed::verbs` says which were chosen, and `usage()` lists them

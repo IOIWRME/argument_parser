@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <expected>
 #include <meta>
@@ -316,8 +317,10 @@ constexpr std::string_view check_message = validation_message([] { validate<A, N
 
 // ---- reading ----
 
+// The text as a V, or what is wrong with it. nan and inf, which from_chars
+// reads, aren't numbers an option means.
 template<typename V>
-std::optional<V>
+std::expected<V, std::string_view>
 convert (std::string_view t)
 {
 	if constexpr(std::is_same_v<V, std::string_view>) {
@@ -327,7 +330,10 @@ convert (std::string_view t)
 	} else {
 		V v{};
 		auto [p, ec] = std::from_chars(t.data(), t.data() + t.size(), v);
-		if(t.empty() || ec != std::errc{} || p != t.data() + t.size()) return std::nullopt;
+		if(t.empty() || ec == std::errc::invalid_argument || p != t.data() + t.size()) return std::unexpected("is not a number");
+		if(ec != std::errc{}) return std::unexpected("is out of range");
+		if constexpr(std::is_floating_point_v<V>)
+			if(!std::isfinite(v)) return std::unexpected("is not a number");
 		return v;
 	}
 }
@@ -387,7 +393,7 @@ read_one (std::string_view shown, bool positional, bool has_value, std::string_v
 		} else {
 			using V = typename [: s.value_type :];
 			auto v = convert<V>(text);
-			if(!v) return {Said::refused, positional ? who + " is not a number" : who + ": " + quoted(text) + " is not a number"};
+			if(!v) return {Said::refused, positional ? who + " " + std::string(v.error()) : who + ": " + quoted(text) + " " + std::string(v.error())};
 			if constexpr(s.valued == 2) return message(outcome([&] { return T::read(*v, extras...); }), true);
 			else return message(outcome([&] { return T::read(*v); }), true);
 		}
@@ -432,7 +438,7 @@ parse_from (int i, int argc, char const* const* argv, Parsed done, std::string c
 						std::string inside = where.empty() ? std::string(w) : where + " " + std::string(w);
 						Said said;
 						if constexpr(has_read(v)) said = read_one<V>(inside, false, false, "", extras...);
-						if(said.what == Said::refused) rest = error(std::move(said.why));
+						if(said.what == Said::refused) rest = std::unexpected(Argument_Error{std::move(said.why), i});   // it names `inside`
 						else if(said.what == Said::stopped) rest = stopped();
 						else rest = parse_from<V>(i + 1, argc, argv, std::move(done), inside, extras...);
 					}
